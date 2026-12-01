@@ -88,6 +88,48 @@ export default function handler(req, res) {
 })
 
 describe('SQL built from request input', () => {
+  test('request-derived string fragments survive local array accumulation', async () => {
+    await expectHits({ 'pages/api/preview.js': `import { readFileSync } from 'node:fs';
+export default function handler(req, res) {
+  const parts = [];
+  for (const item of String(req.query.name).split(',')) { parts.push(item); }
+  const value = parts.join(',');
+  db.query('SELECT * FROM items WHERE label = ' + value);
+  readFileSync('/srv/assets/' + value);
+  res.end();
+}` }, [['injection/sql', 6, 'likely'], ['injection/path', 7, 'likely']])
+  })
+
+  test('later, shadowed and uncalled array writes do not taint an earlier query', async () => {
+    await expectHits({ 'pages/api/preview.js': `export default function handler(req, res) {
+  const items = [];
+  items.push('fixed');
+  function unused() { items.push(req.query.name); }
+  {
+    const items = { push(value) {}, join() { return 'fixed'; } };
+    items.push(req.query.name);
+  }
+  db.query('SELECT * FROM items WHERE label = ' + items.join(','));
+  items.push(req.query.name);
+  res.end();
+}` }, [])
+  })
+
+  test('client upload names are tracked separately from server-generated filenames', async () => {
+    await expectHits({ 'server.js': `const app = require('express')();
+app.post('/uploads', (req, res) => {
+  const first = req.file?.originalname;
+  const second = req.files?.[0]?.originalname;
+  const field = req.files['photos'][0].originalname;
+  db.query('SELECT * FROM uploads WHERE label = ' + first);
+  db.query('SELECT * FROM uploads WHERE label = ' + second);
+  db.query('SELECT * FROM uploads WHERE label = ' + field);
+  db.query('SELECT * FROM uploads WHERE label = ' + req.file.filename);
+  db.query('SELECT * FROM uploads WHERE label = ' + req.files[0].path);
+  res.end();
+});` }, [['injection/sql', 6, 'certain'], ['injection/sql', 7, 'certain'], ['injection/sql', 8, 'certain']])
+  })
+
   test('Prisma $queryRawUnsafe with an interpolated search parameter is certain', async () => {
     const [hit] = await expectHits(route(`import { prisma } from '@/lib/db'
 export async function GET(request: Request) {

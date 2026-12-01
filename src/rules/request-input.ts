@@ -1,5 +1,5 @@
 /**
- * 有界追踪路由函数内的请求输入：只识别同一函数内的简单赋值、解构与字符串拼接，不跨函数，不执行代码。
+ * 有界追踪路由函数内的请求输入：识别同一函数内的简单赋值、解构、数组追加与字符串拼接。
  * 所有文本均为屏蔽注释和字符串内容后的代码，偏移与原文一致。
  */
 import type { ScanContext, ScanFile } from '../types.js'
@@ -167,6 +167,16 @@ function callResultOf(expression: string): { callee: string; members: boolean } 
   return callee === null ? null : { callee, members }
 }
 
+/** String(value).split(...) 的各片段仍来自同一输入。 */
+function splitsString(text: string): boolean {
+  const call = /^String\s*\(/.exec(text)
+  if (!call) return false
+  const close = closeOf(text, call[0].length - 1)
+  if (close < 0) return false
+  const split = /^\s*\.\s*split\s*\(/.exec(text.slice(close + 1))
+  return split !== null && closeOf(text, close + split[0].length) === text.length - 1
+}
+
 /** 顶层比较运算，排除箭头函数与三元条件中的比较。 */
 function isComparison(expr: string): boolean {
   return !/\?/.test(expr) && !/=>/.test(expr) && /(?:===|!==|==|!=|<=|>=|\binstanceof\b)/.test(expr)
@@ -294,7 +304,11 @@ function expressionEnd(code: string, from: number, limit: number, pairs: Map<num
 
 interface Span { start: number; end: number }
 interface LocalFunction extends FunctionBody { usedAt: number }
-interface Assignment { at: number; pattern: string; names: string[]; expr: string; exprAt: number; iterate: boolean; append: boolean; declaration?: boolean; scope?: Span; controls?: Span[]; owner?: LocalFunction; indirect?: boolean }
+interface Assignment {
+  at: number; pattern: string; names: string[]; expr: string; exprAt: number; iterate: boolean; append: boolean
+  arrayBinding?: boolean; arrayPush?: boolean; declaration?: boolean
+  scope?: Span; controls?: Span[]; owner?: LocalFunction; indirect?: boolean
+}
 
 /** 仅接受平坦字面量表，不接受展开、访问器、调用或动态属性。 */
 function literalTable(text: string): boolean {
@@ -482,7 +496,8 @@ export class InputFlow {
     // 整个表达式是一次未知函数调用：结果整体保留待复核，取其属性则不再是请求输入。
     // 同文件中把形参原样返回的函数（identity(body)）不是未知函数，其返回值仍是传入的数据。
     const call = callResultOf(read)
-    if (call && !TRANSPARENT_CALLS.has(call.callee) && !MIRROR_CALLS.has(call.callee) && !this.returnsArgument(read, call.callee)) {
+    if (call && !TRANSPARENT_CALLS.has(call.callee) && !MIRROR_CALLS.has(call.callee) &&
+      !(call.callee === 'split' && splitsString(read)) && !this.returnsArgument(read, call.callee)) {
       if (call.members) return null
       found.opaque = true
     }
@@ -581,6 +596,8 @@ export class InputFlow {
       const a = list[i]!
       if (a.at >= at || a.exprAt + a.expr.length >= at) continue
       if (a.declaration ? a !== binding : bindingAt(a.at) !== binding) continue
+      // 仅将已知本地空数组的 push 当作追加，避免把普通对象的同名方法视为赋值。
+      if (a.arrayPush && !binding?.arrayBinding) continue
       const indirect = a.owner !== undefined && !contains(a.owner, at)
       if (indirect && a.owner!.usedAt >= at) continue
       result.push(indirect ? { ...a, indirect: true } : a)
@@ -608,7 +625,7 @@ export class InputFlow {
       // 从未知函数返回值中解构或遍历得到的是其产出的数据。
       if (taint.opaque && (a.iterate || /^[{[]/.test(a.pattern.trim()))) continue
       const own = this.targetsOf(a, taint).find(([target]) => target === name)
-      if (own) found = mergeTaint(found, { ...taint, level: a.indirect ? 'derived' : taint.level, ownUrl: own[1], names: new Set([name, ...taint.names]) })
+      if (own) found = mergeTaint(found, { ...taint, level: a.indirect || a.arrayPush ? 'derived' : taint.level, ownUrl: own[1], names: new Set([name, ...taint.names]) })
     }
     // 只有条件赋值时，原始参数仍可能到达使用处。
     if (this.parameters.has(name) && assignments.every(a => a.append || !a.scope || a.scope.start !== this.span.start || a.controls!.length)) {
@@ -635,6 +652,8 @@ export class InputFlow {
       text = `${text}\n${part}`.slice(0, MAX_EXPRESSION)
     }
     for (const a of this.assignmentsFor(name, at)) {
+      // Array.push 改变数组元素，不是对 SQL 字符串变量执行 +=。
+      if (a.arrayPush) continue
       append(this.source.slice(a.exprAt, a.exprAt + a.expr.length))
       const alias = /^[A-Za-z_$][\w$]*$/.test(a.expr.trim()) ? this.builtValue(a.expr.trim(), a.exprAt, depth + 1) : null
       const t = this.builtOf(a.expr, a.exprAt, depth + 1) ?? alias ?? (a.append ? this.taintOf(a.expr, a.exprAt, depth + 1) : null)
@@ -760,7 +779,10 @@ export class InputFlow {
         if (!eq) break
         const exprAt = patternEnd + eq[0].length
         const end = expressionEnd(code, exprAt, span.end, pairs, () => { this.limited = true })
-        push({ at, pattern, names: patternNames(pattern), expr: code.slice(exprAt, end), exprAt, iterate: false, append: false, declaration: true })
+        const expr = code.slice(exprAt, end)
+        const arrayBinding = m[0].startsWith('const') && /^[A-Za-z_$][\w$]*$/.test(pattern) && /^\s*\[\s*\]\s*$/.test(expr)
+        push({ at, pattern, names: patternNames(pattern), expr, exprAt, iterate: false, append: false, declaration: true,
+          ...(arrayBinding ? { arrayBinding } : {}) })
         if (code[end] !== ',') break
         at = end + 1
         while (/\s/.test(code[at] ?? '')) at++
@@ -774,6 +796,20 @@ export class InputFlow {
       const end = expressionEnd(code, exprAt, span.end, pairs, () => { this.limited = true })
       push({ at: span.start + m.index, pattern: m[1]!, names: [m[1]!], expr: code.slice(exprAt, end), exprAt, iterate: false, append: m[2] === '+=' })
     }
+    // 只索引语法上能属于已知空数组的追加操作；同名的不同绑定在取值时区分。
+    const arrays = new Set(found.filter(a => a.arrayBinding).map(a => a.pattern))
+    if (arrays.size === 0) return found
+    for (const m of region.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\.\s*push\s*\(/g)) {
+      const name = m[1]!
+      if (!arrays.has(name)) continue
+      const at = span.start + m.index
+      const exprAt = at + m[0].length
+      const close = pairs.get(exprAt - 1)
+      if (close === undefined || close >= span.end) continue
+      const end = expressionEnd(code, exprAt, close, pairs, () => { this.limited = true })
+      if (end !== close || end === exprAt) continue
+      push({ at, pattern: name, names: [name], expr: code.slice(exprAt, end), exprAt, iterate: false, append: true, arrayPush: true })
+    }
     return found
   }
 }
@@ -786,9 +822,12 @@ function sourceRegex(roles: ParamRoles): RegExp | null {
   }
   if (roles.objects.size > 0) {
     const objects = namePattern(roles.objects.keys())
+    const fileIndex = String.raw`(?:\s*\?\.)?\s*\[\s*(?:\d+|[A-Za-z_$][\w$]*)\s*\]`
     parts.push(
       String.raw`(?<![\w$.])(?:${objects})(?:\s*\??\.\s*(?:request|event))?\s*\??\.\s*(json|formData|text|arrayBuffer|blob|body|query|params|url|nextUrl|headers|cookies|searchParams)\b`,
       String.raw`(?<![\w$.])(?:${objects})\s*\??\.\s*context\s*\??\.\s*params\b`,
+      // Multer 的原始文件名来自客户端，存储引擎生成的 filename 和 path 不按该来源处理。
+      String.raw`(?<![\w$.])(?:${objects})\s*\??\.\s*(?:file|files(?:\s*\??\.\s*[A-Za-z_$][\w$]*)?${fileIndex})\s*\??\.\s*originalname\b`,
       String.raw`\b(?:${H3_READERS})\s*(?:<[^()]{0,200}>\s*)?\(\s*(?:${objects})\b`,
     )
   }
