@@ -98,7 +98,8 @@ See all [Action inputs](https://github.com/Tasomei/canship/blob/07cd42b502108fa9
 - [Workspaces and configuration](./docs/reference.md#configuration)
 - [Opt-in deployment probes](./docs/reference.md#deployment-probes)
 - [Privacy and coverage limits](./docs/reference.md#privacy-and-limits)
-- [JavaScript API](./docs/reference.md#api-and-structured-output) and [VS Code extension preview](https://github.com/Tasomei/canship/tree/main/extensions/vscode#readme)
+- [JavaScript API](./docs/reference.md#api-and-structured-output)
+- [VS Code extension preview](https://github.com/Tasomei/canship/tree/main/extensions/vscode#readme) (Marketplace release on hold)
 
 ## Development and license
 

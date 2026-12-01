@@ -201,7 +201,7 @@ CI 应固定扫描器精确版本，并使用对应发行版文档；1.0 前升�
 
 仓库提供[合成 HTML 演示](https://github.com/Tasomei/canship/blob/main/docs/demo.html)，下载后在本地打开；不包含在 npm 包中，也不扫描项目。页面与复制提示均标明示例性质。`npm run demo` 在标准输出预览 HTML，`npm run demo -- --check` 核对已提交文件，显式 `npm run demo -- --write` 重新生成；测试会拒绝过期演示。
 
-[VS Code 插件](https://github.com/Tasomei/canship/tree/main/extensions/vscode#readme)为独立开发预览，不包含在 npm 扫描器中。宿主验收范围及待验收项目见插件 README；尚未发布到 Marketplace。
+[VS Code 扩展](https://github.com/Tasomei/canship/tree/main/extensions/vscode#readme)是独立的开发预览版，暂缓上架 Marketplace。本地构建、VSIX 打包和编辑器宿主测试见扩展 README。
 
 ```powershell
 npm ci

@@ -4,7 +4,7 @@
 
 Pre-deployment security checks for JavaScript and TypeScript web apps, in the editor. Finds exposed credentials, missing access controls and unsafe handling of request input, using the same scanner as the `canship` CLI.
 
-Preview. Requires VS Code 1.95 or later and a trusted local workspace.
+Development preview. The Marketplace release is on hold. You can build and package the extension locally using the commands below. Running the extension requires VS Code 1.95 or later and a trusted local workspace.
 
 ## Usage
 

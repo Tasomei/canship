@@ -98,7 +98,8 @@ Action 只安装指定版本的扫描器，并输出计数摘要。扫描不完�
 - [工作区与配置](./docs/reference-zh-CN.md#配置)
 - [可选部署校验](./docs/reference-zh-CN.md#部署校验)
 - [隐私与覆盖限制](./docs/reference-zh-CN.md#隐私与限制)
-- [JavaScript API](./docs/reference-zh-CN.md#api-与结构化输出)及 [VS Code 扩展预览版](https://github.com/Tasomei/canship/tree/main/extensions/vscode#readme)
+- [JavaScript API](./docs/reference-zh-CN.md#api-与结构化输出)
+- [VS Code 扩展预览版](https://github.com/Tasomei/canship/tree/main/extensions/vscode#readme)（暂缓上架 Marketplace）
 
 ## 开发与许可
 
