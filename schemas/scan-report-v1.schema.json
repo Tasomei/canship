@@ -17,6 +17,15 @@
     "version": { "type": "string", "minLength": 1 },
     "root": { "type": "string" },
     "filesScanned": { "$ref": "#/definitions/count" },
+    "expressRoutes": {
+      "type": "object",
+      "required": ["registrations", "resolved", "unresolved"],
+      "properties": {
+        "registrations": { "$ref": "#/definitions/count" },
+        "resolved": { "$ref": "#/definitions/count" },
+        "unresolved": { "$ref": "#/definitions/count" }
+      }
+    },
     "durationMs": { "type": "number", "minimum": 0 },
     "partial": { "type": "boolean" },
     "vendored": { "$ref": "#/definitions/count" },

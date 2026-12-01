@@ -14,7 +14,7 @@ import { isExclusionPath, MAX_EXCLUSIONS } from './exclusions.js'
 export { ScanCancelledError, ScanProgressError } from './scan-control.js'
 export type { ScanProgress } from './types.js'
 
-export type { Finding, EvidenceStep, ChangeView, Severity, Confidence, ScanResult, ScanError, SkippedFile, RuleSelection } from './types.js'
+export type { Finding, EvidenceStep, ChangeView, ExpressRouteCoverage, Severity, Confidence, ScanResult, ScanError, SkippedFile, RuleSelection } from './types.js'
 export type { RuleDescription } from './rules/catalog.js'
 export type { DiagnosticCode } from './diagnostics.js'
 export { getBuildInfo, getCapabilities } from './build-info.js'

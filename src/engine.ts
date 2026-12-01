@@ -19,7 +19,7 @@ import type { IgnoredLines } from './walker.js'
 import { resolveGitExecutable } from './git.js'
 import { redactAll, truncate } from './redact.js'
 import { createHash } from 'node:crypto'
-import { reportOpenapiBatchCoverage } from './rules/routers.js'
+import { reportRouteCoverage } from './rules/routers.js'
 import { diagnosticCodeOf } from './diagnostics.js'
 import { createScanControl } from './scan-control.js'
 import { createExclusions } from './exclusions.js'
@@ -254,8 +254,12 @@ export async function scan(root: string, options: ScanOptions = {}): Promise<Sca
   if (control.active) await control.checkpoint(progress)
 
   // 仅在执行依赖路由的规则时记录入口缺口；凭据等独立规则不受影响。
+  let expressRoutes: ScanResult['expressRoutes']
   if ([...fileRules, ...projectRules].some(rule => /^(?:api|auth|injection|ssrf|redirect|webhook)\//.test(rule.id))) {
-    try { reportOpenapiBatchCoverage(ctx) } catch (err) {
+    try {
+      const coverage = reportRouteCoverage(ctx)
+      if (coverage.registrations > 0) expressRoutes = coverage
+    } catch (err) {
       errors.push({ ruleId: 'engine/openapi-routes', file: null, message: messageOf(err), kind: 'crashed' })
     }
   }
@@ -280,6 +284,7 @@ export async function scan(root: string, options: ScanOptions = {}): Promise<Sca
   })
 
   const result: ScanResult = {
+    ...(expressRoutes ? { expressRoutes } : {}),
     ...(exclusions.requested.length ? { exclusions: { requested: exclusions.requested.map(clean), matched: exclusions.matched().map(clean) } } : {}),
     findings: sanitize(bounded, files),
     filesScanned: files.length,

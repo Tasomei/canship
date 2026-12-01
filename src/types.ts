@@ -178,8 +178,20 @@ export interface ChangeView {
   totalLikely: number
 }
 
+/** Express 注册位置的静态解析统计。 */
+export interface ExpressRouteCoverage {
+  /** 静态识别的 Express 注册位置数，每个源码位置只计一次。 */
+  registrations: number
+  /** 能定位主要处理函数的注册位置数。 */
+  resolved: number
+  /** 未能定位主要处理函数的注册位置数。 */
+  unresolved: number
+}
+
 /** 扫描汇总；结果为空时仍需保留完整性信息。 */
 export interface ScanResult {
+  /** 仅在启用路由规则且识别到 Express 注册时提供，不包含文件路径或路由名称。 */
+  expressRoutes?: ExpressRouteCoverage
   /** 显式文件范围限制；matched 是匹配到的请求路径，不是文件数量。 */
   exclusions?: { requested: string[]; matched: string[] }
   /** 仅筛选展示；统计和退出码仍基于完整扫描。 */

@@ -35,6 +35,7 @@ export function createJsonReport(result: ScanResult, options: JsonOptions): Json
     version: options.version,
     root: options.root,
     filesScanned: result.filesScanned,
+    ...(result.expressRoutes ? { expressRoutes: result.expressRoutes } : {}),
     durationMs: result.durationMs,
     partial: result.partial,
     errors: result.errors,

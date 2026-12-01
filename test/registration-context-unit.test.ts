@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { maskJsNoise } from '../src/mask.js'
 import { delimiterPairs, functionBodies } from '../src/rules/apiauth.js'
 import { registrationContext } from '../src/rules/registration-context.js'
-import { nodeRoutesFor, reportOpenapiBatchCoverage } from '../src/rules/routers.js'
+import { nodeRoutesFor, reportRouteCoverage } from '../src/rules/routers.js'
 import type { ScanContext, ScanFile } from '../src/types.js'
 
 function context(source: string) {
@@ -63,6 +63,6 @@ test('the project graph cap reports omitted sites instead of exhausting an unbou
   assert.equal(nodeRoutesFor(files[0]!, files).length, 1)
   assert.equal(nodeRoutesFor(files[4096]!, files).length, 0)
   const errors: string[] = []
-  reportOpenapiBatchCoverage({ files, reportIncomplete: (rule: string) => { errors.push(rule) } } as unknown as ScanContext)
+  reportRouteCoverage({ files, reportIncomplete: (rule: string) => { errors.push(rule) } } as unknown as ScanContext)
   assert.deepEqual(errors, ['engine/route-registration'])
 })

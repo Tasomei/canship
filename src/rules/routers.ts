@@ -5,7 +5,7 @@
  * 由鉴权规则判断是否构成保护。项目工厂须能追溯到真实框架导入，不凭名称推断普通的 x.get()；
  * Fastify 插件文件经 register() 或 @fastify/autoload 从注册处进入。
  */
-import type { ScanContext, ScanFile } from '../types.js'
+import type { ExpressRouteCoverage, ScanContext, ScanFile } from '../types.js'
 import { createHash } from 'node:crypto'
 import { commentsMaskedOf, noiseMaskedOf } from '../mask.js'
 import { bindingsOf } from './bindings.js'
@@ -1101,10 +1101,54 @@ export function calleeDefinition(file: ScanFile, name: string, member: string | 
   return exportedMember(target.file, member ?? target.name, files, 0)
 }
 
+/** 只从项目内的 CommonJS 模块解析明确写出的命名导出。 */
+function commonJsHandler(a: Analysed, member: string): CodeRange | null {
+  const assignments = /(?<![\w$.])(?:(module\s*\.\s*)?exports\s*\.\s*([A-Za-z_$][\w$]*)|module\s*\.\s*exports)\s*=(?![=>])\s*/g
+  const context = contextOf(a)
+  let handler: CodeRange | null = null
+  let reassigned = false
+  const definitionOf = (text: string, at: number): CodeRange | null => {
+    if (FUNCTION_EXPRESSION.test(text)) return functionAt(a, at, at + text.length)
+    if (!/^[A-Za-z_$][\w$]*$/.test(text)) return null
+    const definition = findFunction(a, text)
+    if (!definition || a.bodies.some(body => body.start === definition.start)) return definition
+    return FUNCTION_EXPRESSION.test(a.code.slice(definition.start, definition.end))
+      ? functionAt(a, definition.start, definition.end) : null
+  }
+  for (const assignment of a.code.matchAll(assignments)) {
+    if (assignment[2] !== undefined && assignment[2] !== member) continue
+    if (a.bodies.some(body => body.start <= assignment.index && assignment.index < body.end)) continue
+    if (!context.reachable(assignment.index)) continue
+    if (assignment[2] !== undefined && !assignment[1] && reassigned) continue
+    if (!context.covers(assignment.index, a.code.length)) {
+      handler = null
+      reassigned ||= assignment[2] === undefined
+      continue
+    }
+    const start = assignment.index + assignment[0].length
+    const end = expressionEnd(a, start)
+    const text = a.code.slice(start, end).trimEnd()
+    if (assignment[2] === undefined) {
+      const entry = a.pairs.get(start) === start + text.length - 1
+        ? entriesOf(a, { at: start, text, source: a.source.slice(start, end) }).get(member) : undefined
+      handler = entry?.range ?? (entry?.value ? definitionOf(entry.value.text, entry.value.at) : null)
+      reassigned = true
+    } else {
+      handler = definitionOf(text, start)
+    }
+  }
+  return handler
+}
+
 /** 处理函数位置：函数表达式本身，或同文件、其他文件中按名称找到的函数；asyncHandler(fn) 之类先拆开包装。 */
 function handlerOf(a: Analysed, arg: Arg, files: ScanFile[], depth = 0): CodeRange | null {
   const text = arg.text
   if (FUNCTION_EXPRESSION.test(text)) return functionAt(a, arg.at, arg.at + text.length)
+  const inline = /^require\s*\(\s*(['"])(\.{1,2}\/[^'"\\\r\n]+)\1\s*\)\s*\.\s*([A-Za-z_$][\w$]*)$/.exec(arg.source)
+  if (inline) {
+    const target = moduleFor(inline[2]!, a.file, files)
+    return target && target !== a.file ? commonJsHandler(analyse(target), inline[3]!) : null
+  }
   const call = /^([A-Za-z_$][\w$.]*)\s*\(/.exec(text)
   if (call && depth < 3) {
     const open = arg.at + call[0].length - 1
@@ -1404,7 +1448,13 @@ function registeredSites(site: Site, files: ScanFile[]): Site[] {
   return found
 }
 
-interface ServerIndex { byHandlerFile: Map<ScanFile, Route[]>; batchGaps: Map<ScanFile, number>; factoryGaps: Map<ScanFile, number>; registrationGaps: Set<ScanFile> }
+interface ServerIndex {
+  byHandlerFile: Map<ScanFile, Route[]>
+  batchGaps: Map<ScanFile, number>
+  factoryGaps: Map<ScanFile, number>
+  registrationGaps: Set<ScanFile>
+  expressRoutes: ExpressRouteCoverage
+}
 const indexCache = new WeakMap<ScanFile[], ServerIndex>()
 
 /** 全部文件的 Node 框架路由，按处理函数所在文件分组；每次扫描只建立一次。 */
@@ -1457,6 +1507,8 @@ function serverIndex(files: ScanFile[]): ServerIndex {
   const byRouterFile = new Map<ScanFile, Route[]>()
   const byRoot = new Map<Site, Route[]>()
   const batchGaps = new Map<ScanFile, number>()
+  // 同一注册位置可能有多个路径或挂载上下文，按源码位置计一次。
+  const expressRegistrations = new Map<string, boolean>()
   for (const site of sites) {
     const { a } = site
     const { registrations, uses, batchGaps: gaps } = opsOf(site, files)
@@ -1469,6 +1521,10 @@ function serverIndex(files: ScanFile[]): ServerIndex {
       const knownBatchHandler = !reg.batch || reg.handlerRange !== null || (handler && handlerSource && (handler.arrow ||
         FUNCTION_EXPRESSION.test(handlerSource.code.slice(handler.start, handler.end)) ||
         handlerSource.bodies.some(body => handler.start <= body.start && body.end <= handler.end)))
+      if (site.framework === 'express') {
+        const key = `${a.file.path}:${reg.at}`
+        expressRegistrations.set(key, (expressRegistrations.get(key) ?? true) && Boolean(handler && knownBatchHandler))
+      }
       if (!handler || !knownBatchHandler) {
         if (reg.batch && !batchGaps.has(a.file)) batchGaps.set(a.file, reg.at)
         continue
@@ -1566,7 +1622,10 @@ function serverIndex(files: ScanFile[]): ServerIndex {
     }
   }
   for (const site of sites) if (contextOf(site.a).limited) registrationGaps.add(site.a.file)
-  const index = { byHandlerFile, batchGaps, factoryGaps, registrationGaps }
+  const resolved = [...expressRegistrations.values()].filter(Boolean).length
+  const registrations = expressRegistrations.size
+  const expressRoutes = { registrations, resolved, unresolved: registrations - resolved }
+  const index = { byHandlerFile, batchGaps, factoryGaps, registrationGaps, expressRoutes }
   indexCache.set(files, index)
   return index
 }
@@ -1576,19 +1635,21 @@ export function nodeRoutesFor(file: ScanFile, files: ScanFile[]): Route[] {
   return serverIndex(files).byHandlerFile.get(file) ?? []
 }
 
-/** 每个注册文件只报告一次批量入口缺口，不包含源码或原始配置。 */
-export function reportOpenapiBatchCoverage(ctx: ScanContext): void {
-  for (const file of serverIndex(ctx.files).registrationGaps) {
+/** 报告图分析限额，并返回不含文件路径或路由名称的 Express 注册统计。 */
+export function reportRouteCoverage(ctx: ScanContext): ExpressRouteCoverage {
+  const index = serverIndex(ctx.files)
+  for (const file of index.registrationGaps) {
     ctx.reportIncomplete('engine/route-registration', `${file.path}: Route registration context reached a documented scope or graph limit. Conditional or truncated inherited middleware was not accepted as protection.`)
   }
-  for (const [file, at] of serverIndex(ctx.files).factoryGaps) {
+  for (const [file, at] of index.factoryGaps) {
     const line = file.content.slice(0, at).split('\n').length
     ctx.reportIncomplete('engine/router-factories', `${file.path}:${line}: Project router-factory analysis reached a resolution, expression, candidate or module-configuration limit. See the documented bounds; simplify the wrapper or scan its direct route entry separately.`)
   }
-  for (const [file, at] of serverIndex(ctx.files).batchGaps) {
+  for (const [file, at] of index.batchGaps) {
     const line = file.content.slice(0, at).split('\n').length
     ctx.reportIncomplete('engine/openapi-routes', `${file.path}:${line}: OpenAPI batch routes were not fully resolved. Use static entries and resolvable handlers; limits are 8 spread levels and 256 entries per call.`)
   }
+  return { ...index.expressRoutes }
 }
 
 /** 文件中可被直接请求的服务端入口：按文件约定的路由、Server Function，或处理函数位于此处的 Node 框架路由。 */

@@ -6,12 +6,14 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { scan } from '../src/engine.js'
-import type { Finding } from '../src/types.js'
+import { renderReport } from '../src/report/terminal.js'
+import { createJsonReport } from '../src/report/json.js'
+import type { Finding, ScanOptions } from '../src/types.js'
 
 const roots: string[] = []
 after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }) })
 
-async function findings(files: Record<string, string>): Promise<Finding[]> {
+function scanFiles(files: Record<string, string>, options?: ScanOptions) {
   const root = mkdtempSync(join(tmpdir(), 'canship-express-'))
   roots.push(root)
   for (const [path, content] of Object.entries({ 'package.json': '{"name":"x"}\n', ...files })) {
@@ -19,7 +21,11 @@ async function findings(files: Record<string, string>): Promise<Finding[]> {
     mkdirSync(dirname(target), { recursive: true })
     writeFileSync(target, content)
   }
-  return (await scan(root)).findings
+  return scan(root, options)
+}
+
+async function findings(files: Record<string, string>): Promise<Finding[]> {
+  return (await scanFiles(files)).findings
 }
 const summary = (list: Finding[]) => list
   .filter(f => /^(?:api|injection|ssrf|redirect|webhook)\//.test(f.ruleId))
@@ -31,6 +37,44 @@ const ADMIN = "import { createClient } from '@supabase/supabase-js'\n" +
 const GUARD = 'function requireAuth(req, res, next) {\n  if (!req.user) return res.status(401).json({ error: "unauthorized" })\n  next()\n}\n'
 
 describe('Express route discovery', () => {
+  test('inline CommonJS members and namespace bindings resolve the same local handler', async () => {
+    const result = await scanFiles({
+      'server.js': "const app = require('express')()\nconst handlers = require('./handlers')\n" +
+        "app.post('/inline', require('./handlers').save)\napp.post('/bound', handlers.save)\n" +
+        "app.post('/direct', require('./direct').save)\napp.post('/alias', require('./handlers').store)\n" +
+        "app.post('/method', require('./handlers').method)\n",
+      'handlers.js': PRISMA + 'function save(req, res) {\n  prisma.item.create({ data: req.body }); res.end()\n}\n' +
+        'module.exports = { save, store: save, method(req, res) { res.end() } }\n',
+      'direct.js': PRISMA + 'exports.save = (req, res) => {\n  prisma.item.create({ data: req.body }); res.end()\n}\n' +
+        'if (false) exports.save = null;\n',
+    })
+    assert.deepEqual(result.expressRoutes, { registrations: 5, resolved: 5, unresolved: 0 })
+    assert.deepEqual(result.findings.filter(f => f.ruleId === 'api/db-write-without-auth').map(f => f.file).sort(),
+      ['direct.js', 'handlers.js'])
+  })
+
+  test('unresolved Express registrations are visible without exposing names or double-counting path arrays', async () => {
+    const files = {
+      'server.js': "const app = require('express')()\napp.get('setting')\n" +
+        "app.post(['/private-first', '/private-second'], require('./handlers').hidden)\n" +
+        "app.post('/other', require('./handlers').overwritten)\n" +
+        "app.post('/dynamic', require(moduleName).handler)\n" +
+        "app.post('/conditional', require('./conditional').handler)\n",
+      'handlers.js': 'function hidden(req, res) { res.end(); }\n' +
+        'exports.overwritten = hidden; module.exports = {}; exports.overwritten = hidden;\n',
+      'conditional.js': 'exports.handler = (req, res) => res.end();\nif (enabled) exports.handler = createHandler();\n',
+    }
+    const result = await scanFiles(files)
+    assert.deepEqual(result.expressRoutes, { registrations: 4, resolved: 0, unresolved: 4 })
+    const report = createJsonReport(result, { root: '.', version: '1.0.0', hiddenLikely: 0, baselineSuppressed: 0, baselineStale: 0 })
+    assert.deepEqual(report.expressRoutes, result.expressRoutes)
+    const terminal = renderReport(result, { root: '.', showingLikely: true, hiddenLikely: 0 })
+    assert.match(terminal, /0 of 4 detected registrations/)
+    assert.match(terminal, /No Express handlers could be resolved/)
+    assert.doesNotMatch(terminal, /private-first|handlers\.js/)
+    assert.equal((await scanFiles(files, { only: ['secrets'] })).expressRoutes, undefined)
+  })
+
   test('an unprotected write is reported with the registered path', async () => {
     const list = await findings({ 'server.js': "const express = require('express')\nconst app = express()\n" + PRISMA +
       "app.delete('/users/:id', async (req, res) => {\n  await prisma.user.delete({ where: { id: req.params.id } })\n  res.sendStatus(204)\n})\n" })

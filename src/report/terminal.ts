@@ -82,6 +82,18 @@ export function renderReport(result: ScanResult, opts: RenderOptions): string {
   out.push('─'.repeat(width))
   out.push('')
 
+  const express = result.expressRoutes
+  if (express) {
+    out.push(...wrapText(`Express handlers resolved: ${express.resolved} of ${express.registrations} detected registrations.`, width).map(dim))
+    if (express.unresolved > 0) {
+      const notice = express.resolved === 0
+        ? 'No Express handlers could be resolved. Route checks could not inspect those handlers.'
+        : `${express.unresolved} Express ${plural(express.unresolved, 'registration')} could not be resolved. Route checks could not inspect those handlers.`
+      out.push(...wrapText(notice, width).map(yellow))
+    }
+    out.push('')
+  }
+
   const { findings } = result
   if (findings.length === 0) {
     out.push(...renderClean(result, opts, width))
@@ -142,7 +154,7 @@ function renderVerdict(result: ScanResult, opts: RenderOptions, width: number): 
   const facts = [
     `${dim('findings')} ${findings.length} ${dim('shown')}${opts.hiddenLikely > 0 && !opts.showingLikely ? dim(`, ${opts.hiddenLikely} likely hidden (--all)`) : ''}`,
     `${dim('files scanned')} ${result.filesScanned}`,
-    `${dim('coverage')} ${result.partial ? yellow('incomplete') : 'complete'}`,
+    `${dim('scan status')} ${result.partial ? yellow('incomplete') : 'finished'}`,
     `${result.durationMs} ${dim('ms')}`,
   ]
   out.push(...joinFitting(facts, dim('  ·  '), width))
@@ -296,7 +308,7 @@ function renderBaseline(opts: RenderOptions): string[] {
 
 function renderClean(result: ScanResult, opts: RenderOptions, width: number): string[] {
   const out: string[] = []
-  const facts = joinFitting([`${dim('files scanned')} ${result.filesScanned}`, `${dim('coverage')} ${result.partial ? yellow('incomplete') : 'complete'}`,
+  const facts = joinFitting([`${dim('files scanned')} ${result.filesScanned}`, `${dim('scan status')} ${result.partial ? yellow('incomplete') : 'finished'}`,
     `${result.durationMs} ${dim('ms')}`], dim('  ·  '), width)
 
   // 零文件扫描使用独立提示。

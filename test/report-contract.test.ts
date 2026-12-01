@@ -64,7 +64,22 @@ test('schema validation rejects corrupt fields and allows compatible additions',
   assert.equal(validate({ ...report, futureField: { enabled: true } }), true)
   assert.equal(validate({...report,errors:[{ruleId:'future/check',file:null,message:'Future diagnostic',kind:'incomplete',code:'FUTURE_DIAGNOSTIC'}]}),true)
   for (const change of [{ schemaVersion: 2 }, { partial: 'false' }, { filesScanned: -1 }, { findings: [{}] },
-    { errors: [{ kind: 'hidden' }] }, { skipped: [{ path: 'x', reason: 'unknown' }] }]) {
+    { errors: [{ kind: 'hidden' }] }, { skipped: [{ path: 'x', reason: 'unknown' }] },
+    { expressRoutes: { registrations: 2, resolved: 1, unresolved: -1 } }]) {
     assert.equal(validate({ ...report, ...change }), false)
+  }
+})
+
+test('the CLI exposes Express resolution counts as an optional schema-v1 field', () => {
+  const routeRoot = mkdtempSync(join(tmpdir(), 'canship-route-contract-'))
+  try {
+    writeFileSync(join(routeRoot, 'server.js'), "const app = require('express')(); app.get('/sample', require('./controller').show);\n")
+    const result = spawnSync(process.execPath, ['--import', 'tsx', join(repository, 'src/cli.ts'), routeRoot, '--json'], { cwd: repository, encoding: 'utf8', timeout: 20_000 })
+    assert.equal(result.status, 0, result.stderr)
+    const report = JSON.parse(result.stdout)
+    assert.equal(validate(report), true, JSON.stringify(validate.errors))
+    assert.deepEqual(report.expressRoutes, { registrations: 1, resolved: 0, unresolved: 1 })
+  } finally {
+    rmSync(routeRoot, { recursive: true, force: true })
   }
 })
