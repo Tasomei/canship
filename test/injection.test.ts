@@ -36,6 +36,57 @@ async function expectHits(files: Record<string, string>, expected: Array<[string
 
 const route = (body: string): Record<string, string> => ({ 'app/api/items/route.ts': body })
 
+describe('fixed input allowlists', () => {
+  const filenameCheck = `if (!allowed.has(name)) { res.status(403).json({ error: 'forbidden' }); return; }`
+  const filenames = `const allowed = new Set(['logo.svg', 'banner.png']);`
+  const argumentCheck = `if (!['compact', 'expanded'].includes(name)) { return; }`
+  const fileRead = `fs.readFileSync('/srv/assets/' + name);`
+  const command = `cp.execSync('echo ' + name);`
+  const source = (body: string) => ({ 'pages/api/preview.js': `const fs = require('fs');
+const cp = require('child_process');
+export default function handler(req, res) {
+  ${body}
+}` })
+
+  test('rejecting allowlists protect the checked token through constant aliases', async () => {
+    const files = await run(source(`const name = req.query.name;
+  ${filenames}
+  ${filenameCheck}
+  const selected = name;
+  const path = '/srv/assets/' + selected;
+  fs.readFileSync(path);`))
+    assert.deepEqual(files.hits, [])
+    const commands = await run(source(`const name = req.query.name;
+  ${argumentCheck}
+  const selected = name;
+  cp.execSync('echo ' + selected);
+  ${command}`))
+    assert.deepEqual(commands.hits, [])
+  })
+
+  test('dynamic, optional, non-rejecting or modified allowlist checks do not suppress findings', async () => {
+    const scenarios = [
+      `${filenames}\n  allowed.add(req.query.extra);\n  ${filenameCheck}\n  ${fileRead}`,
+      `const allowed = new Set(['logo.svg', req.query.extra]);\n  ${filenameCheck}\n  ${fileRead}`,
+      `${filenames}\n  if (req.query.preview) { ${filenameCheck} }\n  ${fileRead}`,
+      `${filenames}\n  if (!allowed.has(name)) { res.status(403).end(); }\n  ${fileRead}`,
+      `${command}\n  ${argumentCheck}`,
+      `if (!['compact', '--flag'].includes(name)) { return; }\n  ${command}`,
+      `${argumentCheck}\n  cp.execSync('echo ' + name + req.query.extra);`,
+      `${argumentCheck}\n  { const name = req.query.other; ${command} }`,
+    ]
+    for (const scenario of scenarios) {
+      const { hits } = await run(source(`const name = req.query.name;\n  ${scenario}`))
+      assert.equal(hits.length, 1, scenario)
+    }
+    const { hits } = await run(source(`let name = req.query.name;
+  ${argumentCheck}
+  name = req.query.other;
+  ${command}`))
+    assert.equal(hits.length, 1)
+  })
+})
+
 describe('SQL built from request input', () => {
   test('Prisma $queryRawUnsafe with an interpolated search parameter is certain', async () => {
     const [hit] = await expectHits(route(`import { prisma } from '@/lib/db'

@@ -9,6 +9,7 @@ import { bindingsOf, namePattern } from './bindings.js'
 import { argumentExpressions } from './auth-values.js'
 import type { Route } from './apiauth.js'
 import { InputFlow, handlerFileOf, lowerBound, reportInputLimit, type Taint } from './request-input.js'
+import { usesAllowedToken } from './input-allowlist.js'
 
 type SinkKind = 'sql' | 'command' | 'path'
 
@@ -186,7 +187,8 @@ function pathTaint(expr: string, at: number, flow: InputFlow): Taint | null {
 }
 
 /** 判断接收位置的实参是否由请求输入构成。 */
-function hitOf(sink: Sink, code: string, source: string, pairs: Map<number, number>, flow: InputFlow): Hit | null {
+function hitOf(sink: Sink, code: string, source: string, pairs: Map<number, number>, flow: InputFlow,
+  body: { start: number; end: number }): Hit | null {
   const args = argumentExpressions(code, code, sink.open + 1, sink.close, pairs)
   if (args.length === 0) return null
   const firstAt = sink.open + 1 + (code.slice(sink.open + 1, sink.close).length - code.slice(sink.open + 1, sink.close).trimStart().length)
@@ -217,12 +219,12 @@ function hitOf(sink: Sink, code: string, source: string, pairs: Map<number, numb
     // Express 的 root 选项会拒绝越出该目录的路径。
     if (sink.mode === 'send' && /\broot\s*:/.test(code.slice(sink.open, sink.close))) return null
     const taint = pathTaint(first, firstAt, flow)
-    return taint ? { taint } : null
+    return taint && (sink.mode !== 'fs' || !usesAllowedToken(first, firstAt, flow, source, code, body, 'path')) ? { taint } : null
   }
 
   if (sink.mode === 'shell' || sink.mode === 'unsafe') {
     const taint = stringTaint ?? flow.taintOf(first, firstAt)
-    return taint ? { taint } : null
+    return taint && (sink.mode !== 'shell' || !usesAllowedToken(first, firstAt, flow, source, code, body, 'command')) ? { taint } : null
   }
   if (!stringTaint || text === null) return null
   if (sink.mode === 'driver' && !LOOKS_LIKE_SQL.test(text)) return null
@@ -323,7 +325,7 @@ export const injectionRule: ProjectRule = {
         for (let i = lowerBound(positions, body.start + 1); i < sinks.length && sinks[i]!.at < body.end; i++) {
           const sink = sinks[i]!
           if (sink.close >= body.end || reported.has(sink.at)) continue
-          const hit = hitOf(sink, code, source, pairs, flow)
+          const hit = hitOf(sink, code, source, pairs, flow, body)
           if (!hit) continue
           reported.add(sink.at)
           const certain = hit.taint.level === 'direct' && !flow.validatedBefore(hit.taint.names, sink.at)
