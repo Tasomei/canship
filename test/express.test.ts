@@ -37,6 +37,54 @@ const ADMIN = "import { createClient } from '@supabase/supabase-js'\n" +
 const GUARD = 'function requireAuth(req, res, next) {\n  if (!req.user) return res.status(401).json({ error: "unauthorized" })\n  next()\n}\n'
 
 describe('Express route discovery', () => {
+  test('static route tables resolve CommonJS handlers and retain path-specific middleware', async () => {
+    const result = await scanFiles({
+      'server.js': "const app = require('express')();\n" + GUARD +
+        "app.use('/private', requireAuth);\n" +
+        "const routes = [\n  { path: '/public', handler: require('./public').write },\n" +
+        "  { path: '/private', handler: require('./private').write },\n];\n" +
+        'for (const route of routes) {\n  app.post(route.path, route.handler);\n}\n',
+      'public.js': PRISMA + 'exports.write = async (req, res) => {\n  await prisma.item.create({ data: req.body }); res.end();\n};\n',
+      'private.js': PRISMA + 'exports.write = async (req, res) => {\n  await prisma.item.create({ data: req.body }); res.end();\n};\n',
+    })
+    assert.deepEqual(result.expressRoutes, { registrations: 2, resolved: 2, unresolved: 0 })
+    assert.deepEqual(summary(result.findings), [['api/db-write-without-auth', 'public.js', 4, 'likely']])
+    assert.match(result.findings[0]!.title, /^\/public writes/)
+  })
+
+  test('TypeScript route tables resolve named imports and count unresolved entries individually', async () => {
+    const result = await scanFiles({
+      'router.ts': "import { Router } from 'express';\nimport { show } from './controllers';\nconst router = Router();\n" +
+        "const table = [{ path: '/preview', handler: show }, { path: '/unknown', handler: missing }] as const;\n" +
+        'for (const row of table) { router.get(row.path, row.handler); }\n',
+      'controllers.ts': 'export function show(req, res) { res.end(); }\n',
+    })
+    assert.deepEqual(result.expressRoutes, { registrations: 2, resolved: 1, unresolved: 1 })
+  })
+
+  test('a mutated, escaped, or nonstatic route table retains the unresolved registration', async () => {
+    const prefix = "const app = require('express')();\n" +
+      "function show(req, res) { res.end(); }\nconst table = [{ path: '/preview', handler: show }];\n"
+    for (const snippet of [
+      'table.push(extra);\nfor (const row of table) { app.post(row.path, row.handler); }',
+      'configure(table);\nfor (const row of table) { app.post(row.path, row.handler); }',
+      'for (const row of table) { row.handler = choose(); app.post(row.path, row.handler); }',
+      'for (const row of table) { if (enabled) app.post(row.path, row.handler); }',
+    ]) {
+      const result = await scanFiles({ 'server.js': prefix + snippet })
+      assert.deepEqual(result.expressRoutes, { registrations: 1, resolved: 0, unresolved: 1 }, snippet)
+    }
+  })
+
+  test('route tables above the expansion limit retain an unresolved registration', async () => {
+    const entries = Array.from({ length: 257 }, (_, index) => `{ path: '/entry-${index}', handler }`).join(',\n')
+    const result = await scanFiles({
+      'server.js': "const app = require('express')();\nfunction handler(req, res) { res.end(); }\n" +
+        `const table = [${entries}];\nfor (const row of table) { app.post(row.path, row.handler); }\n`,
+    })
+    assert.deepEqual(result.expressRoutes, { registrations: 1, resolved: 0, unresolved: 1 })
+  })
+
   test('inline CommonJS members and namespace bindings resolve the same local handler', async () => {
     const result = await scanFiles({
       'server.js': "const app = require('express')()\nconst handlers = require('./handlers')\n" +

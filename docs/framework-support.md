@@ -62,10 +62,11 @@ Tests: [endpoint discrimination and middleware](https://github.com/Tasomei/cansh
 ## Express
 
 - **Entries:** imported/required Express apps and routers, method registrations, `.route()` chains, mounted routers and resolvable controller functions, including `require('./controller').handler` with a static local named CommonJS export.
+- **Route tables:** a dedicated `for...of` loop can register up to 256 entries from a local `const` array of `{ path, handler }` objects. Each path must be a string literal. Storage, mutation or additional uses of the table leave the loop registration unresolved.
 - **Auth:** handler checks, rejecting middleware and supported auth-library calls, with registration order and mount coverage. Session setup, `passport.initialize()` and security-header middleware are not authentication by themselves.
 - **Inputs:** `req.query`, `req.body`, `req.params`, headers, cookies and client-supplied Multer `originalname` fields in recognised handlers.
 - **Limits:** lookalike methods without framework evidence are not routes. Middleware attached after a route or to another instance cannot protect it. Cross-file controllers and delegated writes use bounded project resolution.
-- **Coverage:** terminal and JSON reports count recognised registration sites and how many main handlers could be resolved. The optional JSON field is `expressRoutes`. Unresolved handlers are highlighted in the terminal. The counts exclude unrecognised registrations and do not measure rule-level coverage or change the exit code.
+- **Coverage:** terminal and JSON reports count recognised direct registration sites and expanded static table entries, along with how many main handlers could be resolved. The optional JSON field is `expressRoutes`. Unresolved handlers are highlighted in the terminal. The counts exclude unrecognised registrations and do not measure rule-level coverage or change the exit code.
 
 Tests: [routes, middleware and inputs](https://github.com/Tasomei/canship/blob/main/test/express.test.ts), [delegated writes](https://github.com/Tasomei/canship/blob/main/test/delegated-writes.test.ts), [conditional registration](https://github.com/Tasomei/canship/blob/main/test/registration-context.test.ts).
 

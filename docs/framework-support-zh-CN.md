@@ -62,10 +62,11 @@
 ## Express
 
 - **入口：**导入或 require 的 Express app/router、方法注册、`.route()` 链、挂载的路由及可解析控制器函数，包括直接引用项目内静态 CommonJS 命名导出的 `require('./controller').handler`。
+- **路由表：**专用 `for...of` 循环可展开本地 `const` 数组中的最多 256 个 `{ path, handler }` 条目。路径须为字符串字面量。另存、修改或在其他位置使用路由表时，循环注册保留为未解析。
 - **鉴权：**函数内检查、拒绝请求的中间件及支持的鉴权库调用，结合注册顺序和挂载范围。会话初始化、`passport.initialize()` 和安全响应头中间件本身不等于鉴权。
 - **输入：**已识别处理函数中的 `req.query`、`req.body`、`req.params`、请求头、Cookie 和客户端提供的 Multer `originalname` 字段。
 - **边界：**缺少框架来源证据的同名方法不作为路由。路由之后注册或属于其他实例的中间件不能保护该路由。跨文件控制器及委托写入使用有界的项目解析。
-- **覆盖：**终端和 JSON 报告统计已识别的注册位置及可解析的主处理函数数量，JSON 的可选字段为 `expressRoutes`。终端会提示未解析的处理函数。统计仅覆盖已识别的注册位置，不衡量规则检测覆盖，也不改变退出码。
+- **覆盖：**终端和 JSON 报告统计已识别的直接注册位置、展开的静态路由表条目及可解析的主处理函数数量，JSON 的可选字段为 `expressRoutes`。终端会提示未解析的处理函数。统计仅覆盖已识别的注册，不衡量规则检测覆盖，也不改变退出码。
 
 测试：[路由、中间件及输入](https://github.com/Tasomei/canship/blob/main/test/express.test.ts)、[委托写入](https://github.com/Tasomei/canship/blob/main/test/delegated-writes.test.ts)、[条件注册](https://github.com/Tasomei/canship/blob/main/test/registration-context.test.ts)。
 

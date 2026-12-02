@@ -180,7 +180,7 @@ export interface ChangeView {
 
 /** Express 注册位置的静态解析统计。 */
 export interface ExpressRouteCoverage {
-  /** 静态识别的 Express 注册位置数，每个源码位置只计一次。 */
+  /** 静态识别的 Express 注册数，直接调用按源码位置，静态路由表按条目。 */
   registrations: number
   /** 能定位主要处理函数的注册位置数。 */
   resolved: number

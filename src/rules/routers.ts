@@ -21,6 +21,7 @@ export type NodeFramework = 'express' | 'hono' | 'fastify'
 export const NODE_FRAMEWORKS: ReadonlySet<string> = new Set<NodeFramework>(['express', 'hono', 'fastify'])
 
 const METHODS = 'get|post|put|patch|delete|all|options|head'
+const MAX_EXPRESS_ROUTE_TABLE_ENTRIES = 256
 /** TypeScript 的泛型实参，如 router.get<Params, Body>(…)。 */
 const GENERICS = String.raw`(?:<[^()]{0,300}>\s*)?`
 /** Fastify 在处理函数之前运行、可以拒绝请求的钩子。 */
@@ -225,7 +226,10 @@ function instancesOf(a: Analysed, names: FrameworkNames): Instance[] {
 }
 
 /** 路由注册：路径、处理函数之前的中间件与钩子、处理函数（实参或方法简写的函数体）。 */
-interface Registration { path: string | null; middleware: Arg[]; handler: Arg | null; handlerRange: CodeRange | null; at: number; batch?: boolean }
+interface Registration {
+  path: string | null; middleware: Arg[]; handler: Arg | null; handlerRange: CodeRange | null; at: number; batch?: boolean
+  tableEntry?: number
+}
 
 /** dynamic：前缀依赖参数、运行环境或分支，无法静态确定，URL 中省略。 */
 interface FactoryShape { framework: NodeFramework; prefix: string; openapi: boolean; dynamic?: boolean }
@@ -538,6 +542,57 @@ function joinPath(prefix: string, path: string): string {
   return path === '/' ? base || '/' : `${base}${path}`
 }
 
+/** 展开同一文件中只被一个简单 for…of 注册循环读取的静态 Express 路由表。 */
+function expressTableRegistrations(a: Analysed, args: Arg[], at: number, callEnd: number): Registration[] | null {
+  if (args.length !== 2) return null
+  const item = /^([A-Za-z_$][\w$]*)\s*\.\s*path$/.exec(args[0]!.text)?.[1]
+  if (!item || !new RegExp(`^${item.replace(/\$/g, '\\$')}\\s*\\.\\s*handler$`).test(args[1]!.text)) return null
+
+  for (const loop of a.code.matchAll(/\bfor\s*\(\s*const\s+([A-Za-z_$][\w$]*)\s+of\s+([A-Za-z_$][\w$]*)\s*\)\s*\{/g)) {
+    if (loop.index >= at) break
+    if (loop[1] !== item) continue
+    const open = loop.index + loop[0].length - 1
+    const close = a.pairs.get(open)
+    if (close === undefined || callEnd >= close || a.code.slice(open + 1, at).trim() ||
+      !/^\s*;?\s*$/.test(a.code.slice(callEnd + 1, close))) continue
+
+    const name = loop[2]!.replace(/\$/g, '\\$')
+    const references = new RegExp(`(?<![\\w$])${name}(?![\\w$])`, 'g')
+    // const 不能阻止原地修改。除声明和循环外的引用可能改写表或让它逸出。
+    if ([...a.code.matchAll(references)].length !== 2) return null
+    const declaration = new RegExp(`\\bconst\\s+${name}\\s*=\\s*\\[`).exec(a.code)
+    if (!declaration || declaration.index >= loop.index || !contextOf(a).covers(declaration.index, loop.index)) return null
+    for (const [start, end] of a.pairs) {
+      if (a.code[start] === '{' && start < declaration.index && declaration.index < end && end < loop.index) return null
+    }
+
+    const arrayOpen = declaration.index + declaration[0].length - 1
+    const arrayEnd = a.pairs.get(arrayOpen)
+    if (arrayEnd === undefined || !/^\s*(?:as\s+const)?\s*$/.test(a.code.slice(arrayEnd + 1, expressionEnd(a, arrayOpen)))) return null
+    const rows = argsOf(a, arrayOpen, arrayEnd)
+    if (rows.length > MAX_EXPRESS_ROUTE_TABLE_ENTRIES || rows.some(row => row.text.startsWith('...'))) return null
+    let previous = arrayOpen + 1
+    for (const [index, row] of rows.entries()) {
+      const gap = a.code.slice(previous, row.at).trim()
+      if (gap !== (index === 0 ? '' : ',')) return null
+      previous = row.at + row.text.length
+    }
+    const tail = a.code.slice(previous, arrayEnd).trim()
+    if (tail !== '' && (rows.length === 0 || tail !== ',')) return null
+
+    return rows.map(row => {
+      const end = a.pairs.get(row.at)
+      const fields = row.text.startsWith('{') && end === row.at + row.text.length - 1 ? argsOf(a, row.at, end) : []
+      const entries = fields.length === 2 ? entriesOf(a, row) : null
+      const path = entries?.get('path')?.value
+      const literal = path ? literalOf(path) : null
+      const handler = literal === null ? null : entries?.get('handler')
+      return { path: literal, middleware: [], handler: handler?.value ?? null, handlerRange: handler?.range ?? null, at, tableEntry: row.at }
+    })
+  }
+  return null
+}
+
 /**
  * Express 实例上的路由注册：app.get(path, …)，以及 router.route(path).get(…).post(…) 链。
  * 回调可以放在数组中（app.post('/x', [auth, handler])），展开后最后一个为处理函数。
@@ -557,7 +612,9 @@ function expressRegistrations(a: Analysed, name: string): Registration[] {
     const args = argsOf(a, open, close)
     // app.get('setting') 是读取配置，路由至少有路径和处理函数。
     if (args.length < 2) continue
-    add(pathsOf(a, args[0]!), args.slice(1), m.index)
+    const table = expressTableRegistrations(a, args, m.index, close)
+    if (table) found.push(...table)
+    else add(pathsOf(a, args[0]!), args.slice(1), m.index)
   }
   for (const m of a.code.matchAll(new RegExp(`(?<![\\w$.])${escaped}\\s*\\.\\s*route\\s*\\(`, 'g'))) {
     const open = m.index + m[0].length - 1
@@ -1507,7 +1564,7 @@ function serverIndex(files: ScanFile[]): ServerIndex {
   const byRouterFile = new Map<ScanFile, Route[]>()
   const byRoot = new Map<Site, Route[]>()
   const batchGaps = new Map<ScanFile, number>()
-  // 同一注册位置可能有多个路径或挂载上下文，按源码位置计一次。
+  // 同一注册位置可能有多个路径或挂载上下文，静态表按展开的条目计数。
   const expressRegistrations = new Map<string, boolean>()
   for (const site of sites) {
     const { a } = site
@@ -1518,14 +1575,14 @@ function serverIndex(files: ScanFile[]): ServerIndex {
       if (shadowed(site, reg.at)) continue
       const handler = reg.handlerRange ?? (reg.handler ? handlerOf(reg.handler.file ? analyse(reg.handler.file) : a, reg.handler, files) : null)
       const handlerSource = handler ? analyse(handler.file) : null
-      const knownBatchHandler = !reg.batch || reg.handlerRange !== null || (handler && handlerSource && (handler.arrow ||
+      const knownHandler = (!reg.batch && reg.tableEntry === undefined) || reg.handlerRange !== null || (handler && handlerSource && (handler.arrow ||
         FUNCTION_EXPRESSION.test(handlerSource.code.slice(handler.start, handler.end)) ||
         handlerSource.bodies.some(body => handler.start <= body.start && body.end <= handler.end)))
       if (site.framework === 'express') {
-        const key = `${a.file.path}:${reg.at}`
-        expressRegistrations.set(key, (expressRegistrations.get(key) ?? true) && Boolean(handler && knownBatchHandler))
+        const key = `${a.file.path}:${reg.at}:${reg.tableEntry ?? ''}`
+        expressRegistrations.set(key, (expressRegistrations.get(key) ?? true) && Boolean(handler && knownHandler))
       }
-      if (!handler || !knownBatchHandler) {
+      if (!handler || !knownHandler) {
         if (reg.batch && !batchGaps.has(a.file)) batchGaps.set(a.file, reg.at)
         continue
       }
