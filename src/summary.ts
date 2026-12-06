@@ -10,12 +10,14 @@ export interface ScanSummary {
   exitCode: 0 | 1 | 2 | 3
 }
 
-export function summarize(result: ScanResult): ScanSummary {
+/** 支持扫描结果与 CLI 的 v1 JSON。变更视图已记录全量计数。 */
+export function summarize(result: ScanResult & { hiddenLikely?: number }): ScanSummary {
   const verdict = verdictOf(result.findings)
-  const findings = result.changeView?.totalFindings ?? result.findings.length
+  const hiddenLikely = result.hiddenLikely ?? 0
+  const findings = result.changeView?.totalFindings ?? (result.findings.length + hiddenLikely)
   const blocking = result.changeView?.totalBlocking ?? verdict.blocking
   const partial = result.partial || result.filesScanned === 0 || result.errors.length > 0 || result.skipped.length > 0
-  return { findings, blocking, likely: result.changeView?.totalLikely ?? verdict.unsure, partial,
+  return { findings, blocking, likely: result.changeView?.totalLikely ?? (verdict.unsure + hiddenLikely), partial,
     exitCode: blocking > 0 ? 1 : findings > 0 ? 2 : partial ? 3 : 0 }
 }
 

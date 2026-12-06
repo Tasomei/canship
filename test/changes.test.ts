@@ -9,6 +9,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { Ajv } from 'ajv'
 import { changedFilesSince } from '../src/changes.js'
 import { summarize } from '../src/index.js'
+import { assessReport } from '../action/run.mjs'
 import type { ScanResult } from '../src/types.js'
 
 const roots: string[] = []
@@ -144,6 +145,32 @@ test('likely findings and incomplete coverage survive display filtering', () => 
   assert.equal(result.status, 3)
   assert.equal(JSON.parse(result.stdout).partial, true)
   assert.equal(cli(partial, '--changed-since=missing', '--best-effort').status, 3)
+})
+
+test('CLI JSON keeps the same likely counts and verdict under both display filters', () => {
+  const publicRead = 'match /items/{id} { allow read: if true; }'
+  const root = project({ 'firestore.rules': publicRead })
+  write(root, 'storage.rules', publicRead)
+  const expected = { findings: 2, blocking: 0, likely: 2, partial: false, exitCode: 2 }
+
+  for (const [flags, visible, hiddenLikely, hiddenChanged] of [
+    [[], 0, 2, 0],
+    [['--all'], 2, 0, 0],
+    [['--changed-since=HEAD'], 0, 1, 1],
+    [['--changed-since=HEAD', '--all'], 1, 0, 1],
+  ] as const) {
+    const output = cli(root, '--json', ...flags)
+    assert.equal(output.status, expected.exitCode, output.stderr)
+    const report = JSON.parse(output.stdout)
+    assert.equal(report.findings.length, visible)
+    assert.equal(report.hiddenLikely, hiddenLikely)
+    assert.equal(report.changeView?.hiddenFindings ?? 0, hiddenChanged)
+    assert.deepEqual(summarize(report), expected)
+    if (!report.changeView) {
+      assert.deepEqual(assessReport(report, expected.exitCode, 'any'),
+        { findings: 2, blocking: 0, partial: false, failed: true })
+    }
+  }
 })
 
 test('a visible minor finding cannot hide the full-scan blocking verdict', () => {

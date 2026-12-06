@@ -171,6 +171,7 @@ test('explicitly choosing 0.2.1 still works with the old report format', () => {
   })
   assert.equal(installed, true)
   assert.deepEqual(outcome, { findings: 0, blocking: 0, partial: false, failed: false })
+  assert.doesNotMatch(readFileSync(env.GITHUB_STEP_SUMMARY!, 'utf8'), /Express/)
 })
 test('the default install and report must both be 1.0.0; other report versions are rejected', () => {
   let installs = 0
@@ -244,6 +245,27 @@ test('arguments bypass the shell, and the summary and outputs contain no source 
   assert.match(output, /failed=true/)
   assert.doesNotMatch(output + summary, /PRIVATE_|workspace|artifactLocation/)
   assert.doesNotMatch(output, /sarif-file=/)
+})
+
+test('the Action shows only counts for Express route coverage', () => {
+  project('express-coverage-app', {
+    'PRIVATE_ROUTE_FILE.js': "const app = require('express')();\n" +
+      "app.get('/PRIVATE_PREVIEW', (req, res) => res.end());\n" +
+      "app.get('/PRIVATE_UNRESOLVED', chooseHandler());\n",
+  })
+  const env = environment({ INPUT_PATH: 'express-coverage-app', INPUT_VERSION: '0.0.0-dev' })
+  assert.deepEqual(runAction(env, sourceDependencies), { findings: 0, blocking: 0, partial: false, failed: false })
+  const summary = readFileSync(env.GITHUB_STEP_SUMMARY!, 'utf8')
+  assert.match(summary, /Express route coverage: \*\*1 of 2 detected registrations resolved\*\* \(1 unresolved\)/)
+  assert.match(summary, /Route checks could not inspect the unresolved handlers/)
+  assert.doesNotMatch(summary + readFileSync(env.GITHUB_OUTPUT!, 'utf8'), /PRIVATE_|express-coverage-app|chooseHandler/)
+})
+
+test('the Action rejects inconsistent or nonnumeric optional route counts', () => {
+  for (const expressRoutes of [null, { registrations: 2, resolved: 1, unresolved: 0 },
+    { registrations: 2, resolved: 'PRIVATE_COUNT', unresolved: 1 }]) {
+    assert.throws(() => assessReport({ ...report(), expressRoutes }, 0, 'blocking'), /incompatible scanner report/)
+  }
 })
 test('a timeout, an abnormal exit or truncated JSON never produces a passing result', () => {
   for (const execution of [

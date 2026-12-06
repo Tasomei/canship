@@ -101,6 +101,9 @@ export function assessReport(report, exitCode, failOn) {
   for (const name of ['filesScanned', 'hiddenLikely', 'baselineSuppressed', 'baselineStale', 'vendored']) {
     if (!count(report[name])) throw invalidReport()
   }
+  const routes = report.expressRoutes
+  if (routes !== undefined && (!object(routes) || !count(routes.registrations) || !count(routes.resolved) ||
+      !count(routes.unresolved) || routes.registrations - routes.resolved !== routes.unresolved)) throw invalidReport()
   if (report.ruleSelection !== null && (!object(report.ruleSelection) ||
       !Array.isArray(report.ruleSelection.only) || !Array.isArray(report.ruleSelection.skip) ||
       !count(report.ruleSelection.removed))) throw invalidReport()
@@ -177,6 +180,7 @@ export function rebaseSarif(log, prefix) {
 
 /** 摘要只写统计，不包含源码、文件路径及发现标题。 */
 function summary(report, assessment, options) {
+  const routes = report.expressRoutes
   return [
     '## canship', '',
     `Status: **${assessment.failed ? 'failed' : 'passed'}**. Policy: \`${options.failOn}\`.`, '',
@@ -191,6 +195,8 @@ function summary(report, assessment, options) {
     `| Excluded third-party paths | ${report.vendored} |`,
     `| Errors / skipped paths | ${report.errors.length} / ${report.skipped.length} |`, '',
     `Coverage: **${assessment.partial ? 'incomplete' : 'complete within the selected scope'}**.`,
+    ...(routes ? [`Express route coverage: **${routes.resolved} of ${routes.registrations} detected registrations resolved** (${routes.unresolved} unresolved).`] : []),
+    ...(routes?.unresolved > 0 ? ['Route checks could not inspect the unresolved handlers.'] : []),
     `Rule selection: ${report.ruleSelection === null ? 'all rules' : 'restricted'}. Project configuration: ${options.useConfig ? 'enabled' : 'disabled'}.`,
     `Source ignore markers: ${options.honorIgnoreMarkers ? 'enabled' : 'disabled'}. Built-in exclusions still apply. No findings does not prove security.`, '',
   ].join('\n')
