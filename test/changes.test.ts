@@ -9,6 +9,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { Ajv } from 'ajv'
 import { changedFilesSince } from '../src/changes.js'
 import { summarize } from '../src/index.js'
+import type { ScanResult } from '../src/types.js'
 
 const roots: string[] = []
 after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }) })
@@ -76,6 +77,27 @@ test('a changed dependency retains a finding in an unchanged route', () => {
   const result = cli(root, '--changed-since=HEAD', '--json')
   assert.equal(result.status, 1, result.stderr)
   assert.equal(JSON.parse(result.stdout).findings[0].file, 'app/api/data/route.ts')
+})
+
+test('changes remain visible when later Git layers restore an earlier file version', () => {
+  const root = project({ 'staged.ts': openCors, 'committed.ts': openCors })
+  const base = git(root, 'rev-parse', 'HEAD')
+  const replacement = 'export const ok = true'
+  write(root, 'committed.ts', replacement)
+  git(root, 'add', 'committed.ts')
+  git(root, 'commit', '-qm', 'change committed file')
+  write(root, 'committed.ts', openCors)
+  write(root, 'staged.ts', replacement)
+  git(root, 'add', 'committed.ts', 'staged.ts')
+  write(root, 'staged.ts', openCors)
+
+  const result = cli(root, `--changed-since=${base}`, '--json')
+  assert.equal(result.status, 1, result.stderr)
+  const report = JSON.parse(result.stdout) as ScanResult
+  assert.deepEqual(report.findings.map(finding => finding.file), ['committed.ts', 'staged.ts'])
+  assert.ok(report.changeView)
+  assert.equal(report.changeView.changedFiles, 2)
+  assert.equal(report.changeView.hiddenFindings, 0)
 })
 
 test('comparison uses the merge base and paths stay relative to a scanned subdirectory', () => {

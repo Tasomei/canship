@@ -26,6 +26,7 @@ export function projectCanaries(project: string): ProjectCanary[] {
     let content: string
     let rule: string
     let severity: Severity = 'P1'
+    let confidence: Confidence = 'certain'
     let line = 1
     if (project === 'nextjs-with-supabase' || project === 'supabase-nextjs-user-management') {
       file = 'app/canship-evaluation-actions.ts'
@@ -59,9 +60,33 @@ export function projectCanaries(project: string): ProjectCanary[] {
         `  await ${guarded ? 'sql`DELETE FROM invoices WHERE id = ${id}`' : "sql.unsafe(`DELETE FROM invoices WHERE id = '${id}'`)"};\n}\n`
       rule = 'injection/sql'
       line = 6
+    } else if (project === 'express-multi-router') {
+      file = 'canship-evaluation.js'
+      content = "const express = require('express');\nconst { PrismaClient } = require('@prisma/client');\n" +
+        'const app = express();\nconst router = express.Router();\nconst prisma = new PrismaClient();\n' +
+        'function requireAuth(req, res, next) {\n  if (!req.user) return res.sendStatus(401);\n  next();\n}\n' +
+        (guarded ? "app.use('/canship-canary', requireAuth);\n" : '\n') +
+        "app.use('/canship-canary', router);\nrouter.post('/items', async (req, res) => {\n" +
+        "  await prisma.item.create({ data: { name: 'canary' } });\n  res.sendStatus(201);\n});\n"
+      rule = 'api/db-write-without-auth'
+      confidence = 'likely'
+      line = 13
+    } else if (project === 'hono-stytch-auth') {
+      file = 'api/canship-evaluation.ts'
+      content = "import { Hono } from 'hono';\nimport { bearerAuth } from 'hono/bearer-auth';\n" +
+        "import { createClient } from '@supabase/supabase-js';\n" +
+        'const app = new Hono();\nconst router = new Hono();\n' +
+        'const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);\n' +
+        (guarded ? "app.use('/canship-canary/*', bearerAuth({ token: process.env.API_TOKEN }));\n" : '\n') +
+        "router.post('/items', async (c) => {\n" +
+        "  await db.from('items').insert({ name: 'canary' });\n  return c.text('Created', 201);\n});\n" +
+        "app.route('/canship-canary', router);\n"
+      rule = 'api/admin-db-access-without-auth'
+      severity = 'P0'
+      line = 9
     } else throw new Error('Unknown evaluation project.')
     return { id: guarded ? 'guarded-canary' : 'open-canary', file, content,
-      expected: guarded ? [] : [{ rule, severity, confidence: 'certain', file, line }] }
+      expected: guarded ? [] : [{ rule, severity, confidence, file, line }] }
   })
   if (project === 'nextjs-with-supabase') {
     const file = 'app/api/canship-identity/route.ts'

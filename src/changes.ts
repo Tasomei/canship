@@ -17,10 +17,12 @@ export function changedFilesSince(root: string, ref: string): ChangedFiles {
     const mergeBase = execGitSync(git, root, ['merge-base', baseCommit, 'HEAD']).trim()
     const hash = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
     if (!hash.test(baseCommit) || !hash.test(mergeBase)) throw new Error('Invalid object ID')
-    const tracked = execGitSync(git, root, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames',
-      '--relative', '--name-only', '-z', mergeBase, '--', '.'])
+    const diffArgs = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--relative', '--name-only', '-z']
+    const committed = execGitSync(git, root, [...diffArgs, mergeBase, 'HEAD', '--', '.'])
+    const staged = execGitSync(git, root, [...diffArgs, '--cached', 'HEAD', '--', '.'])
+    const unstaged = execGitSync(git, root, [...diffArgs, '--', '.'])
     const untracked = execGitSync(git, root, ['ls-files', '--others', '--exclude-standard', '-z', '--', '.'])
-    const paths = new Set((tracked + untracked).split('\0').filter(Boolean).map(cleanForOutput))
+    const paths = new Set((committed + staged + unstaged + untracked).split('\0').filter(Boolean).map(cleanForOutput))
     return { baseCommit, mergeBase, paths }
   } catch {
     // Git 异常可能包含路径或输入值，只返回固定诊断。

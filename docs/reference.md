@@ -95,7 +95,7 @@ Comparison output is read-only by default. `--report` explicitly writes an offli
 
 `--init=pre-commit` previews a Node hook, without installing it or changing Git settings. Review before saving as `pre-commit` in the [Git hooks directory](https://git-scm.com/docs/githooks); make it executable where required. Set `CANSHIP_CLI` to a trusted, separately installed `dist/cli.js` outside the worktree; its version must match the template. The hook scans the full working tree, including unstaged changes, with all findings visible and project suppressions disabled. It does not validate the staged snapshot: review staged-only content separately. Every nonzero exit blocks the commit; the hook makes no downloads and times out after two minutes of scanning.
 
-`--changed-since` compares the local merge base with the working tree, including non-ignored untracked files. It does not fetch or narrow scan scope. Missing Git, refs, or shared history exits `3`; it cannot be combined with `--baseline-write`.
+`--changed-since` includes committed changes since the local merge base, staged and unstaged changes, and non-ignored untracked files. It does not fetch or narrow scan scope. Missing Git, refs, or shared history exits `3`. This option is incompatible with `--baseline-write`.
 
 `--doctor` checks Node.js, directory access, configuration, baseline structure, and local Git metadata. In this mode, `--report` / `--sarif` only check destinations; no reports or test files are written. Exit `3` indicates preflight errors; `0` may include warnings and does not establish scan coverage, baseline matches, or successful future writes. JSON uses `kind: "doctor"`; diagnostics omit project content, baseline entries, environment variables, and remote addresses.
 
@@ -123,7 +123,7 @@ Reasons are optional, limited to 500 characters, and should contain no secrets o
 
 `--baseline-migrate` requires a complete, unfiltered scan and matching, unexpired entries. It accepts no new findings, prints v4 JSON, and leaves the old file unchanged. Review/prune unmatched or expired decisions first. Reports and baselines are written atomically; existing unrelated files and symbolic-link targets are not overwritten.
 
-Default paths are relative to the scan directory; explicit paths are relative to the working directory. Read/write modes are mutually exclusive. Missing, invalid, or v1 baselines exit `3`. A successful write exits `0`, with a warning for incomplete or selective scans.
+Default paths are relative to the scan directory. Explicit paths are relative to the working directory. Read/write modes are mutually exclusive. Missing, invalid, or v1 baselines exit `3`. An incomplete scan exits `3` before creating or replacing a baseline, even with `--best-effort`. A successful write exits `0` and warns when rule or path selection limited the scan.
 
 ## Deployment probes
 

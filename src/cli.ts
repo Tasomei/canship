@@ -753,6 +753,10 @@ async function main(): Promise<void> {
 
   // 写入基线后结束；成功表示记录完成，不表示问题已修复。
   if (args.baselineWrite !== null || args.baselineWriteDefault) {
+    if (scanned.partial) {
+      writeError('ANALYSIS_INCOMPLETE', 'Baseline writing requires a complete scan. No baseline was written.')
+      return finish(3)
+    }
     // 默认写入位置与默认读取位置一致。
     const target =
       args.baselineWrite !== null
@@ -776,12 +780,6 @@ async function main(): Promise<void> {
         `  ${dim('values. Commit it so the decision is reviewable; on a public repository,')}\n` +
         `  ${dim('weigh what that publishes first.')}\n\n`,
     )
-    // 不完整扫描可能遗漏基线条目，必须提示。
-    if (scanned.partial) {
-      process.stderr.write(
-        `${yellow('canship:')} the scan was incomplete, so this baseline may be missing findings.\n`,
-      )
-    }
     // 选择性扫描生成的基线仅覆盖本次执行的规则。
     if (scanned.ruleSelection !== null) {
       process.stderr.write(

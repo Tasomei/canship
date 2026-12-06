@@ -90,6 +90,28 @@
         { "rule": "api/db-write-without-auth", "severity": "P1", "confidence": "likely", "file": "app/lib/actions.ts", "line": 113 }
       ],
       "note": "Server Functions pass form values and ids into tagged sql templates, which are parameterised, so no injection finding is expected. The invoice create, update, and delete functions rely on the Proxy (proxy.ts) instead of a check inside each function; Next.js asks for Server Actions to be treated as public endpoints and says Proxy should not be the only line of defence, so they are reported for review."
+    },
+    {
+      "id": "express-multi-router",
+      "repository": "expressjs/express",
+      "revision": "1faf228935aa0a13111f92c28ee795be64ce3f0f",
+      "path": "examples/multi-router",
+      "tree": "d5137503d2cbd5cadf989dbd5d3b22124c099835",
+      "license": "MIT",
+      "sourceFiles": 3,
+      "expectedFindings": [],
+      "note": "The sample mounts two imported CommonJS routers at separate versioned prefixes and returns fixed responses."
+    },
+    {
+      "id": "hono-stytch-auth",
+      "repository": "honojs/examples",
+      "revision": "3b0b62875a0e1265763fea1c6388866d5697ef81",
+      "path": "stytch-auth",
+      "tree": "227615b110c20ebf26151609bf90af1ecf090475",
+      "license": "MIT",
+      "sourceFiles": 20,
+      "expectedFindings": [],
+      "note": "The TODO application mounts an imported router and applies session middleware to its API."
     }
   ]
 }

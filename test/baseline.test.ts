@@ -5,7 +5,7 @@ import { test, describe, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import type { Finding } from '../src/types.js'
@@ -329,6 +329,25 @@ describe('a baseline is never silent', () => {
     const report = JSON.parse(out) as { findings: unknown[]; baselineSuppressed: number }
     assert.equal(report.findings.length, 0)
     assert.equal(report.baselineSuppressed, 1)
+  })
+
+  test('an incomplete scan cannot write or replace a baseline', () => {
+    const root = tempDir()
+    writeFileSync(join(root, 'index.ts'), 'export const ready = true\n')
+    writeFileSync(join(root, 'large.ts'), Buffer.alloc(2 * 1024 * 1024 + 1, ' '))
+    const cli = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli.ts')
+    const defaultPath = join(root, 'canship-baseline.json')
+    const existingPath = join(root, 'existing-baseline.json')
+    const existing = serializeBaseline(buildBaseline([]))
+    writeFileSync(existingPath, existing)
+
+    for (const flags of [['--baseline-write'], [`--baseline-write=${existingPath}`, '--best-effort']]) {
+      const result = spawnSync(process.execPath, ['--import', 'tsx', cli, root, ...flags], { encoding: 'utf8' })
+      assert.equal(result.status, 3, result.stderr)
+      assert.match(result.stderr, /ANALYSIS_INCOMPLETE/)
+    }
+    assert.equal(existsSync(defaultPath), false)
+    assert.equal(readFileSync(existingPath, 'utf8'), existing)
   })
 
   test('a config-file baseline path is relative to the project', () => {
